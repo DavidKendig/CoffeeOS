@@ -1,0 +1,3 @@
+%wheel ALL=(ALL:ALL) ALL
+# The desktop's Shut Down menu and update settings.
+%wheel ALL=(root) NOPASSWD: /usr/libexec/coffeeos/power, /usr/libexec/coffeeos/update-control

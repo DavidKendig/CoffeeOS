@@ -1,0 +1,3 @@
+#!/bin/sh
+# A moment's pause, so a desktop that can't start doesn't restart in a tight loop.
+sleep 2

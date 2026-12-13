@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Paint
+Exec=coffeeos paint %f
+Icon=coffeeos
+NoDisplay=true
+MimeType=image/png;image/jpeg;image/gif;

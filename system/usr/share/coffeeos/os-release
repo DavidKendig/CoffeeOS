@@ -1,0 +1,8 @@
+NAME="CoffeeOS"
+PRETTY_NAME="CoffeeOS @VERSION@"
+ID="coffeeos"
+ID_LIKE="void"
+VERSION_ID="@VERSION@"
+HOME_URL="https://github.com/DavidKendig/CoffeeOS"
+BUG_REPORT_URL="https://github.com/DavidKendig/CoffeeOS/issues"
+LOGO="coffeeos"

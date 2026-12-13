@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Exec=coffeeos terminal %f
+Icon=coffeeos
+NoDisplay=true
+MimeType=

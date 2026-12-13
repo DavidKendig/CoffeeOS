@@ -1,0 +1,5 @@
+# The build runs in Linux: whatever git is set to do on Windows, these files keep Linux line endings.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ico binary

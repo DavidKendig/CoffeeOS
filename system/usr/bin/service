@@ -1,0 +1,34 @@
+#!/bin/bash
+# service                 lists the services: running, on or off
+# service on NAME         starts one, now and whenever the system starts
+# service off NAME        stops it and keeps it off
+# service restart NAME    restarts it
+set -u
+name=${2:-}
+need() {
+    [ -n "$name" ] || { echo "service: which one? 'service' lists them." >&2; exit 2; }
+    [ -d "/etc/sv/$name" ] || { echo "service: there is no service called $name" >&2; exit 1; }
+    [ "$(id -u)" = 0 ] || { echo "service: use sudo: sudo service $1 $name" >&2; exit 1; }
+}
+case "${1:-list}" in
+list)
+    for dir in /etc/sv/*/; do
+        s=$(basename "$dir")
+        case "$s" in agetty-*) continue ;; esac
+        if [ ! -e "/var/service/$s" ]; then state=off
+        elif pgrep -f "^runsv $s\$" >/dev/null; then state=on
+        else state="on (not running)"; fi
+        printf '  %-22s %s\n' "$s" "$state"
+    done ;;
+on)
+    need on
+    rm -f "/etc/sv/$name/down"
+    ln -sfn "/etc/sv/$name" "/var/service/$name"
+    # runit looks for new services every five seconds.
+    for _ in $(seq 70); do [ -p "/run/runit/supervise.$name/ok" ] && break; sleep 0.1; done
+    sv up "$name" >/dev/null 2>&1
+    echo "$name is on." ;;
+off) need off; sv down "$name" >/dev/null 2>&1; rm -f "/var/service/$name"; echo "$name is off." ;;
+restart) need restart; sv restart "$name" ;;
+*) sed -n '2,5s/^# //p' "$0"; exit 2 ;;
+esac

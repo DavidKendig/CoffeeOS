@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Claude
+Comment=Claude Code, Anthropic's assistant for the terminal
+Exec=claude
+Terminal=true
+Categories=Office;

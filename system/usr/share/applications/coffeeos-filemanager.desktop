@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=File Manager
+Exec=coffeeos filemanager %f
+Icon=coffeeos
+NoDisplay=true
+MimeType=inode/directory;

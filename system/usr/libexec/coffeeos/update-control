@@ -1,0 +1,16 @@
+#!/bin/sh
+# on | off: check for updates at start-up, or don't.   now: check right away.
+# Members of wheel may run this through sudo without a password.
+set -eu
+conf=/etc/coffeeos/update.conf
+case "${1:-}" in
+on) echo 'check_at_boot=yes' >"$conf" ;;
+off) echo 'check_at_boot=no' >"$conf" ;;
+now)
+    mkdir -p /run/coffeeos
+    printf 'state=checking\npercent=0\nmessage=Checking GitHub for updates...\n' >/run/coffeeos/update
+    touch /run/coffeeos/update-now
+    sv restart coffeeos-update >/dev/null
+    ;;
+*) echo "usage: update-control on|off|now" >&2; exit 2 ;;
+esac

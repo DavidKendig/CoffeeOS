@@ -1,0 +1,26 @@
+#!/bin/bash
+# Started by xinit as root: becomes the desktop's user and runs the session.
+if [ "$(id -u)" = 0 ]; then
+    home=$(getent passwd "$COFFEEOS_USER" | cut -d: -f6) shell=$(getent passwd "$COFFEEOS_USER" | cut -d: -f7)
+    uid=$(id -u "$COFFEEOS_USER")
+    cd "$home" || cd /
+    exec setpriv --reuid "$uid" --regid "$(id -g "$COFFEEOS_USER")" --init-groups \
+        env -i HOME="$home" USER="$COFFEEOS_USER" LOGNAME="$COFFEEOS_USER" SHELL="$shell" DISPLAY=:0 XAUTHORITY="/run/user/$uid/Xauthority" \
+        XDG_RUNTIME_DIR="/run/user/$uid" COFFEEOS_LOGIN="$COFFEEOS_LOGIN" PATH=/usr/local/bin:/usr/bin:/usr/sbin \
+        bash -l /usr/libexec/coffeeos/session
+fi
+export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=CoffeeOS XDG_SESSION_DESKTOP=coffeeos
+export LANG=${LANG:-en_US.UTF-8}
+exec >"$XDG_RUNTIME_DIR/session.log" 2>&1
+
+/usr/libexec/coffeeos/resolution
+xset s off -dpms 2>/dev/null
+if command -v VBoxClient >/dev/null && [ -e /dev/vboxguest ]; then
+    for part in clipboard draganddrop vmsvga; do VBoxClient --$part >/dev/null 2>&1; done
+    (for pause in 1 1 2 4 8; do sleep $pause; /usr/libexec/coffeeos/resolution; done) &
+fi
+for script in /etc/coffeeos/session.d/*.sh "$HOME"/.config/coffeeos/session.d/*.sh; do [ -r "$script" ] && . "$script"; done
+
+options=()
+[ "$COFFEEOS_LOGIN" = yes ] && options+=(--login)
+exec coffeeos session "${options[@]}"

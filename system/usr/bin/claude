@@ -1,0 +1,16 @@
+#!/bin/bash
+# Starts Claude Code, Anthropic's assistant for the terminal.
+#
+# Only Anthropic may give it away, so the CoffeeOS ISO on GitHub comes without it. There, this
+# fetches it with Anthropic's own installer, which puts it in the home folder and keeps it new.
+set -o pipefail
+own=$HOME/.local/bin/claude
+for claude in "$own" /opt/claude-code/claude; do
+    [ -x "$claude" ] && exec "$claude" "$@"
+done
+echo "Claude Code isn't on this system yet. It comes from Anthropic, about 300 MB."
+read -rp "Press Enter to fetch it, or Ctrl+C to leave it. " || exit 1
+until curl -fsSL https://claude.ai/install.sh | bash && [ -x "$own" ]; do
+    read -rp "That didn't work. Press Enter to try again, or Ctrl+C to leave it. " || exit 1
+done
+exec "$own" "$@"

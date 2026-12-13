@@ -1,0 +1,92 @@
+#!/bin/bash
+# Checks CoffeeOS's package repository, which lives in its GitHub releases, and installs what is
+# newer than this system. Runs as root from the coffeeos-update service.
+#
+# Progress goes to /run/coffeeos/update as key=value lines, for the splash screen and the Control
+# Panel. Packages are signed; xbps refuses any that don't match the key CoffeeOS ships with.
+set -u
+export PATH=/usr/bin:/usr/sbin LC_ALL=C
+
+REPO=$(sed -n 's/^repository=//p' /usr/share/xbps.d/90-coffeeos.conf | head -1)
+[ -n "${COFFEEOS_REPO:-}" ] && REPO=$COFFEEOS_REPO
+STATUS=/run/coffeeos/update
+LOG=/var/log/coffeeos-update.log
+mkdir -p /run/coffeeos
+
+status() { # STATE PERCENT MESSAGE [key=value...]
+    local state=$1 percent=$2 message=$3
+    shift 3
+    { printf 'state=%s\npercent=%s\nmessage=%s\n' "$state" "$percent" "$message"; [ $# -eq 0 ] || printf '%s\n' "$@"; } >"$STATUS.new"
+    chmod 644 "$STATUS.new"
+    mv -f "$STATUS.new" "$STATUS"
+    echo "$(date '+%F %T') $state: $message" >>"$LOG"
+}
+
+exec 9>/run/coffeeos/update.lock
+flock -n 9 || exit 0
+: >"$LOG"
+status checking 66 "Checking GitHub for updates..."
+
+# ---- is the repository there?
+code=000
+for _ in $(seq 10); do
+    code=$(curl -sL -o /dev/null -w '%{http_code}' --connect-timeout 4 --max-time 10 -r 0-0 "$REPO/x86_64-repodata" 2>>"$LOG")
+    [ "$code" != 000 ] && break
+    sleep 1 # the network may still be coming up
+done
+case "$code" in
+200 | 206) ;;
+404) status current 100 "CoffeeOS is up to date. No updates have been published yet."; exit 0 ;;
+000) status offline 100 "No network, so updates were not checked."; exit 0 ;;
+*) status failed 100 "GitHub answered with error $code, so updates were not checked."; exit 1 ;;
+esac
+
+# ---- what is newer there than here? -i ignores Void's repositories: only ours is consulted.
+if ! xbps-install -i -R "$REPO" -S </dev/null >>"$LOG" 2>&1; then
+    # Offered a key it doesn't know, xbps asks whether to trust it. Nobody is here to say yes.
+    if grep -q 'import this public key' "$LOG"; then status failed 100 "Updates were refused: they are not signed by CoffeeOS."
+    else status failed 100 "The update list could not be read. See $LOG."; fi
+    exit 1
+fi
+newer=()
+while read -r _ pkgver _; do
+    name=$(xbps-uhelper getpkgname "$pkgver") || continue
+    installed=$(xbps-query -p pkgver "$name") || continue
+    xbps-uhelper cmpver "$(xbps-uhelper getpkgversion "$installed")" "$(xbps-uhelper getpkgversion "$pkgver")"
+    [ $? -eq 255 ] && newer+=("$name")
+done < <(xbps-query -i -R --repository="$REPO" -s '' 2>>"$LOG")
+if [ ${#newer[@]} -eq 0 ]; then
+    status current 100 "CoffeeOS is up to date."
+    exit 0
+fi
+
+# ---- is there room? In a live session everything lands in memory.
+need=0
+for name in "${newer[@]}"; do
+    size=$(xbps-query -i -R --repository="$REPO" -p filename-size "$name" | sed 's/B$//' | numfmt --from=iec 2>/dev/null || echo 0)
+    full=$(xbps-query -i -R --repository="$REPO" -p installed_size "$name" | sed 's/B$//' | numfmt --from=iec 2>/dev/null || echo 0)
+    need=$((need + size + full))
+done
+free=$(($(stat -f -c '%a * %S' /)))
+if [ "$free" -lt $((need + 100 * 1024 * 1024)) ]; then
+    status failed 100 "Updates need $(numfmt --to=iec "$need") of free space, which this system doesn't have."
+    exit 1
+fi
+
+# ---- install, one package after another so there is progress to show
+done=0
+for name in "${newer[@]}"; do
+    status installing $((68 + 28 * done / ${#newer[@]})) "Installing $name ($((done + 1)) of ${#newer[@]})..."
+    # Most updates need nothing new from Void. When one does, its repositories are read as well.
+    if ! xbps-install -i -R "$REPO" -uy "$name" </dev/null >>"$LOG" 2>&1 &&
+        ! xbps-install -Suy "$name" </dev/null >>"$LOG" 2>&1; then
+        status failed 100 "$name could not be updated. See $LOG."
+        exit 1
+    fi
+    rm -f /var/cache/xbps/"$name"-*
+    done=$((done + 1))
+done
+case " ${newer[*]} " in *" coffeeos-desktop "*) desktop=1 ;; *) desktop=0 ;; esac
+version=$(sed -n 's/^VERSION_ID="\?\([^"]*\)"\?$/\1/p' /etc/os-release)
+if [ "$desktop" = 1 ]; then status updated 100 "Updated to CoffeeOS $version." desktop=1
+else status updated 100 "Updated ${newer[*]}." desktop=0; fi

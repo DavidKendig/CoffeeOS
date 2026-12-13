@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs one update check when the system starts (or when update-control asks), then waits.
+exec 2>&1
+check_at_boot=yes
+[ -r /etc/coffeeos/update.conf ] && . /etc/coffeeos/update.conf
+if [ -e /run/coffeeos/update-now ]; then
+    rm -f /run/coffeeos/update-now
+    /usr/libexec/coffeeos/update
+elif [ "$check_at_boot" = yes ] && [ ! -e /run/coffeeos/update-checked ]; then
+    touch /run/coffeeos/update-checked
+    /usr/libexec/coffeeos/update
+fi
+exec sleep infinity

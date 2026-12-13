@@ -1,0 +1,18 @@
+#!/bin/bash
+# Makes sure there is a picture, and that a desktop fits on it. Virtual displays often start at
+# 640x480 or 800x600, and VirtualBox's client can leave the only screen switched off.
+# /etc/coffeeos/resolution (WIDTHxHEIGHT) overrides the choice.
+want=1280x800
+[ -r /etc/coffeeos/resolution ] && want=$(head -1 /etc/coffeeos/resolution)
+state=$(xrandr) || exit 1
+read -r output line <<<"$(grep ' connected' <<<"$state" | head -1)"
+[ -n "$output" ] || exit 0
+width=$(sed -n 's/.* \([0-9]*\)x[0-9]*+[0-9]*+[0-9]*.*/\1/p' <<<" $line") # empty when it is off
+if [ -r /etc/coffeeos/resolution ]; then [[ " $line" == *" $want+"* ]] && exit 0
+elif [ "${width:-0}" -ge 1024 ]; then exit 0; fi
+if ! grep -qE "^ +$want " <<<"$state"; then
+    mode=$(cvt "${want%x*}" "${want#*x}" 60 | sed -n 's/^Modeline "[^"]*" *//p')
+    # shellcheck disable=SC2086
+    xrandr --newmode "$want" $mode && xrandr --addmode "$output" "$want"
+fi
+xrandr --output "$output" --mode "$want"

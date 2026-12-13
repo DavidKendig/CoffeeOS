@@ -1,0 +1,3 @@
+# VirtualBox's guest device for ordinary users: the shared clipboard, and fitting the screen to
+# the machine's window. (vboxguest, the one for the whole machine, stays root's.)
+KERNEL=="vboxuser", MODE="0666"
