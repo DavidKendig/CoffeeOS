@@ -1,0 +1,21 @@
+[Default Applications]
+application/vnd.oasis.opendocument.text=wordcraft.desktop
+application/vnd.openxmlformats-officedocument.wordprocessingml.document=wordcraft.desktop
+application/rtf=wordcraft.desktop
+text/rtf=wordcraft.desktop
+text/plain=coffeeos-open.desktop
+text/markdown=coffeeos-open.desktop
+application/vnd.oasis.opendocument.spreadsheet=gridcraft.desktop
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet=gridcraft.desktop
+text/csv=gridcraft.desktop
+image/png=coffeeos-paint.desktop
+image/jpeg=coffeeos-paint.desktop
+image/gif=coffeeos-paint.desktop
+audio/x-wav=coffeeos-mediaplayer.desktop
+audio/midi=coffeeos-mediaplayer.desktop
+inode/directory=coffeeos-filemanager.desktop
+application/pdf=pdfcraft.desktop
+text/html=brave-browser.desktop
+application/xhtml+xml=brave-browser.desktop
+x-scheme-handler/http=brave-browser.desktop
+x-scheme-handler/https=brave-browser.desktop

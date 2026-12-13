@@ -1,43 +1,34 @@
-# Builds JavaOS into out\ and packages javaos.jar.
-$ErrorActionPreference = "Stop"
-$root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$out = Join-Path $root "out"
+<#
+.SYNOPSIS
+  Builds the CoffeeOS ISO from Windows.
 
-# The Oracle javapath shim on PATH exposes java and javac but not jar, so fall
-# back to the bin directory of whichever JDK is actually running.
-function Resolve-JdkTool([string]$name) {
-    $found = Get-Command $name -ErrorAction SilentlyContinue
-    if ($found) { return $found.Source }
-    if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin\$name.exe"))) {
-        return (Join-Path $env:JAVA_HOME "bin\$name.exe")
-    }
-    $properties = cmd /c "java -XshowSettings:properties -version 2>&1"
-    $line = $properties | Select-String "java\.home"
-    if ($line) {
-        $javaHome = ($line -split "=", 2)[1].Trim()
-        $candidate = Join-Path $javaHome "bin\$name.exe"
-        if (Test-Path $candidate) { return $candidate }
-    }
-    return $null
+.DESCRIPTION
+  Creates (once) a small WSL2 build distro under -BuildRoot, then runs build/build.sh in it.
+  The finished ISO is put in the out folder.
+
+.EXAMPLE
+  .\build.ps1                              # everything
+  .\build.ps1 -Stage packages,configure,iso   # after changing the desktop or the system files
+  .\build.ps1 -Public                      # an ISO you can give away, without Claude Code: out\public
+#>
+param(
+    [string[]]$Stage = @(),
+    [switch]$Public,
+    [string]$BuildRoot = "D:\CoffeeOS-Build"
+)
+$ErrorActionPreference = "Continue"
+$distro = "CoffeeOS-Build"
+$exists = (wsl.exe -l -q) -replace "`0", "" | Where-Object { $_.Trim() -eq $distro }
+if (-not $exists) { & "$PSScriptRoot\tools\setup-build-env.ps1" -BuildRoot $BuildRoot -DistroName $distro }
+
+# The key that signs the packages is kept in your Windows profile, so it outlives the distro.
+$keys = Join-Path $env:USERPROFILE ".coffeeos"
+New-Item -ItemType Directory -Force $keys | Out-Null
+$top = (wsl.exe -d $distro -u root --exec wslpath -a "$PSScriptRoot").Trim()
+$key = (wsl.exe -d $distro -u root --exec wslpath -a "$keys").Trim() + "/signing-key.pem"
+if (-not (Test-Path (Join-Path $keys "signing-key.pem"))) {
+    wsl.exe -d $distro -u root --exec env "SIGNING_KEY=$key" bash "$top/packages/build.sh" --keygen
+    if ($LASTEXITCODE -ne 0) { throw "making the signing key failed" }
 }
-
-if (Test-Path $out) { Remove-Item -Recurse -Force $out }
-New-Item -ItemType Directory -Force $out | Out-Null
-
-$sources = Get-ChildItem -Path (Join-Path $root "src") -Recurse -Filter *.java |
-    ForEach-Object { $_.FullName }
-Write-Host "Compiling $($sources.Count) source files..."
-& javac -d $out $sources
-if ($LASTEXITCODE -ne 0) { throw "compilation failed" }
-
-$jar = Resolve-JdkTool "jar"
-if (-not $jar) {
-    Write-Host "Compiled to $out. (jar was not found, so no jar was packaged.)"
-    Write-Host "Run it with:  .\run.ps1"
-    return
-}
-
-& $jar --create --file (Join-Path $root "javaos.jar") --main-class javaos.Boot -C $out .
-if ($LASTEXITCODE -ne 0) { throw "packaging failed" }
-
-Write-Host "Built javaos.jar. Run it with:  java -jar javaos.jar"
+wsl.exe -d $distro -u root --exec env "SIGNING_KEY=$key" "PUBLIC=$(if ($Public) { 'yes' } else { 'no' })" bash "$top/build/build.sh" @Stage
+if ($LASTEXITCODE -ne 0) { throw "the build failed (see above)" }

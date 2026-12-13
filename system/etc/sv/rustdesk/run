@@ -1,0 +1,9 @@
+#!/bin/sh
+# Lets RustDesk answer incoming connections, even at the lock screen. Off until you turn it on:
+#   sudo service on rustdesk
+exec 2>&1
+export DISPLAY=:0
+[ -r /etc/coffeeos/desktop.conf ] && . /etc/coffeeos/desktop.conf
+export XAUTHORITY="/run/user/$(id -u "${DESKTOP_USER:-java}")/Xauthority"
+[ -e "$XAUTHORITY" ] || { sleep 3; exit 1; }
+exec rustdesk --service

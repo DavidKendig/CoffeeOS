@@ -1,0 +1,5 @@
+#!/bin/sh
+# VirtualBox's guest service (time, host commands). Outside VirtualBox there is nothing to do.
+modprobe -q vboxguest
+[ -c /dev/vboxguest ] && command -v VBoxService >/dev/null && exec VBoxService -f >/dev/null 2>&1
+exec sleep infinity

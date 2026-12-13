@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Media Player
+Exec=coffeeos mediaplayer %f
+Icon=coffeeos
+NoDisplay=true
+MimeType=audio/x-wav;audio/wav;audio/basic;audio/x-aiff;audio/midi;

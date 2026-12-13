@@ -1,0 +1,29 @@
+#!/bin/bash
+# The graphical desktop: an X server, and the session as the desktop's user.
+# Boot with coffeeos.nogui to leave it out and use the consoles.
+exec >/var/log/coffeeos-desktop.log 2>&1
+grep -qw coffeeos.nogui /proc/cmdline && exec sleep infinity
+DESKTOP_USER=java LOGIN=no
+. /etc/coffeeos/desktop.conf
+uid=$(id -u "$DESKTOP_USER") || { echo "no such user: $DESKTOP_USER"; exec sleep infinity; }
+for _ in $(seq 50); do [ -e /dev/dri/card0 ] || [ -e /dev/fb0 ] && break; sleep 0.1; done
+
+install -d -m 700 -o "$DESKTOP_USER" -g "$(id -g "$DESKTOP_USER")" "/run/user/$uid"
+conf=/run/coffeeos/xorg.conf.d
+rm -rf "$conf" && mkdir -p "$conf"
+cp /etc/X11/xorg.conf.d/*.conf "$conf/" 2>/dev/null
+# Virtual machines without 3D draw fastest, and with far less memory, when X doesn't go through
+# a software OpenGL. Real graphics cards keep their acceleration.
+driver=$(basename "$(readlink -f /sys/class/drm/card0/device/driver)" 2>/dev/null)
+case "$driver" in
+vmwgfx | vboxvideo | bochs* | cirrus* | simple* | qxl | virtio*)
+    printf 'Section "Device"\n  Identifier "Virtual display"\n  Driver "modesetting"\n  Option "AccelMethod" "none"\nEndSection\n' >"$conf/20-virtual.conf" ;;
+esac
+
+# Only this session may talk to the display.
+auth=/run/user/$uid/Xauthority
+rm -f "$auth"
+xauth -q -f "$auth" add :0 . "$(mcookie)" 2>/dev/null
+chown "$DESKTOP_USER" "$auth"
+export XAUTHORITY=$auth COFFEEOS_USER=$DESKTOP_USER COFFEEOS_LOGIN=$LOGIN
+exec xinit /usr/libexec/coffeeos/session -- /usr/bin/X :0 vt7 -nolisten tcp -auth "$auth" -configdir "$conf" -background none

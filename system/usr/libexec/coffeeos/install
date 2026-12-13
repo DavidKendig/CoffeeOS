@@ -1,0 +1,142 @@
+#!/bin/bash
+# Installs the running live CoffeeOS on a disk, erasing it.
+#
+#   install --list
+#   install --disk /dev/sda --user java [--name Java] --hostname box --timezone Europe/London [--login] --yes
+#
+# The user's password is read from standard input. "@ PERCENT MESSAGE" lines report progress.
+# The result boots on BIOS and UEFI machines alike.
+set -Eeuo pipefail
+export PATH=/usr/bin:/usr/sbin LC_ALL=C
+SOURCE=/run/rootfsbase TARGET=/run/coffeeos/target
+
+say() { echo "@ $1 ${*:2}"; }
+die() { echo "$*"; exit 1; }
+trap 'echo "The step that failed: $BASH_COMMAND (line $LINENO). Details are in /var/log/coffeeos-install.log."' ERR
+
+# The disk the live system itself runs from, so it is never offered.
+medium() { lsblk -no PKNAME "$(findmnt -no SOURCE /run/initramfs/live 2>/dev/null)" 2>/dev/null | head -1; }
+
+if [ "${1:-}" = --list ]; then
+    skip=$(medium || true)
+    lsblk -bdnpo NAME,SIZE,TYPE,RO,MODEL | while read -r name size type ro model; do
+        [ "$type" = disk ] && [ "$ro" = 0 ] && [ "$size" -ge 8000000000 ] && [ "$(basename "$name")" != "$skip" ] || continue
+        case "$name" in *zram* | *loop*) continue ;; esac
+        printf '%s\t%s\t%s\n' "$name" "$(numfmt --to=si --suffix=B "$size")" "${model:-Disk}"
+    done
+    exit 0
+fi
+
+disk='' user='' name='' host=coffeeos zone=UTC login=no yes=no
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --disk) disk=$2; shift ;;
+    --user) user=$2; shift ;;
+    --name) name=$2; shift ;;
+    --hostname) host=$2; shift ;;
+    --timezone) zone=$2; shift ;;
+    --login) login=yes ;;
+    --yes) yes=yes ;;
+    *) die "unknown option: $1" ;;
+    esac
+    shift
+done
+[ "$(id -u)" = 0 ] || die "Run this as root."
+[ -d "$SOURCE/usr" ] || die "This only works from the live CD."
+[ "$yes" = yes ] || die "Add --yes to confirm that $disk will be erased."
+[[ $user =~ ^[a-z][a-z0-9_-]{0,30}$ ]] && [ "$user" != root ] || die "That user name can't be used."
+[ -n "$name" ] || name=$user
+[[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_.\ -]{0,60}$ ]] || die "That name can't be used."
+[[ $host =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] || die "That computer name can't be used."
+[[ $zone != *..* ]] && [ -f "/usr/share/zoneinfo/$zone" ] || die "There is no time zone called $zone."
+"$0" --list | cut -f1 | grep -qxF "$disk" || die "$disk is not a disk CoffeeOS can be installed on."
+if lsblk -nro MOUNTPOINTS "$disk" | grep -q .; then die "$disk is in use. Unmount it first."; fi
+IFS= read -r password || true
+[ -n "$password" ] || die "A password is needed, on standard input."
+
+exec 3>&1 >>/var/log/coffeeos-install.log 2>&1
+say() { echo "@ $1 ${*:2}" >&3; }
+die() { echo "$*" >&3; exit 1; }
+trap 'echo "The step that failed: $BASH_COMMAND (line $LINENO). Details are in /var/log/coffeeos-install.log." >&3' ERR
+finish() {
+    for m in sys/firmware/efi/efivars sys proc dev run boot/efi ''; do umount -R "$TARGET/$m" 2>/dev/null || true; done
+}
+trap finish EXIT
+in_target() { chroot "$TARGET" /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root LC_ALL=C "$@"; }
+
+say 2 "Preparing $disk..."
+replaced=$(lsblk -nro PARTUUID "$disk" | grep . || true)
+wipefs -aq "$disk"
+# A BIOS boot partition, an EFI one and the system: either kind of firmware can start it.
+sfdisk -q "$disk" <<PARTITIONS
+label: gpt
+size=1MiB, type=21686148-6449-6E6F-744E-656564454649
+size=256MiB, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
+PARTITIONS
+udevadm settle
+case "$disk" in *[0-9]) p=p ;; *) p='' ;; esac
+efi=$disk${p}2 root=$disk${p}3
+mkfs.vfat -F 32 -n COFFEE_EFI "$efi"
+mkfs.ext4 -qF -L CoffeeOS "$root"
+mkdir -p "$TARGET"
+mount "$root" "$TARGET"
+
+say 8 "Copying the system..."
+total=$(du -sxk "$SOURCE" | cut -f1)
+cp -ax "$SOURCE/." "$TARGET/" &
+copy=$!
+while kill -0 "$copy" 2>/dev/null; do
+    used=$(df -k --output=used "$TARGET" | tail -1)
+    say $((8 + 62 * used / (total + 1) > 70 ? 70 : 8 + 62 * used / (total + 1))) "Copying the system..."
+    sleep 1
+done
+wait "$copy"
+
+say 72 "Setting up your account..."
+mkdir -p "$TARGET/boot/efi"
+mount "$efi" "$TARGET/boot/efi"
+cat >"$TARGET/etc/fstab" <<FSTAB
+UUID=$(blkid -s UUID -o value "$root") / ext4 defaults,noatime 0 1
+UUID=$(blkid -s UUID -o value "$efi") /boot/efi vfat defaults,umask=0077 0 2
+tmpfs /tmp tmpfs defaults,nosuid,nodev 0 0
+FSTAB
+for m in dev proc sys run; do mount --rbind "/$m" "$TARGET/$m"; mount --make-rslave "$TARGET/$m"; done
+echo "$host" >"$TARGET/etc/hostname"
+sed -i "s/coffeeos-live/$host/g" "$TARGET/etc/hosts"
+ln -sfn "/usr/share/zoneinfo/$zone" "$TARGET/etc/localtime"
+rm -f "$TARGET/etc/sudoers.d/live" "$TARGET"/etc/ssh/ssh_host_* "$TARGET/etc/machine-id"
+in_target userdel -r java 2>/dev/null || true # the live session's
+in_target useradd -m -c "$name" -s /bin/bash -G wheel,audio,video,input,users "$user"
+# -c writes the hash itself: Void's PAM rules for chpasswd accept a change without making it.
+printf '%s:%s\n' "$user" "$password" | in_target chpasswd -c SHA512
+grep -q "^$user:\\\$6\\\$" "$TARGET/etc/shadow" || die "The password could not be set."
+printf '# Who the desktop belongs to, and whether it asks for their password at start-up.\nDESKTOP_USER=%s\nLOGIN=%s\n' "$user" "$login" >"$TARGET/etc/coffeeos/desktop.conf"
+
+say 78 "Making the boot files..."
+kernel=$(ls "$TARGET/usr/lib/modules" | sort -V | tail -1)
+in_target dracut --quiet --force "/boot/initramfs-$kernel.img" "$kernel"
+# A kernel that has crashed restarts after ten seconds, rather than stand still with nobody there.
+sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=3/; s/^GRUB_DISTRIBUTOR=.*/GRUB_DISTRIBUTOR="CoffeeOS"/; s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet loglevel=3 oops=panic panic=10"/' "$TARGET/etc/default/grub"
+sed -i '/^GRUB_BACKGROUND=/d; /^GRUB_GFXMODE=/d' "$TARGET/etc/default/grub"
+printf 'GRUB_BACKGROUND=/usr/share/coffeeos/boot.png\nGRUB_GFXMODE=1024x768,auto\n' >>"$TARGET/etc/default/grub"
+say 88 "Installing the boot loader..."
+in_target grub-install --target=i386-pc --recheck "$disk"
+in_target grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable --no-nvram
+# Started by UEFI, the firmware is told as well, or it may go on starting the CD it knew first.
+# Not every firmware takes an entry; those find the loader by its standard name.
+if [ -d /sys/firmware/efi/efivars ]; then
+    for old in $replaced; do
+        for entry in $({ efibootmgr -v || true; } | sed -n "s/^Boot\([0-9A-F]\{4\}\)\*\? CoffeeOS\t.*$old.*/\1/Ip"); do
+            efibootmgr -q -b "$entry" -B || true
+        done
+    done
+    efibootmgr -q -c -d "$disk" -p 2 -L CoffeeOS -l '\EFI\BOOT\BOOTX64.EFI' || true
+fi
+say 94 "Writing the boot menu..."
+in_target grub-mkconfig -o /boot/grub/grub.cfg
+say 97 "Finishing..."
+sync
+finish
+trap - EXIT
+say 100 "Done."

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Open
+Exec=coffeeos open %f
+Icon=coffeeos
+NoDisplay=true
+MimeType=text/plain;text/markdown;
